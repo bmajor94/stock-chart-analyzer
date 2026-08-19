@@ -147,3 +147,89 @@ def evaluate(df: pd.DataFrame, rsi_col: str) -> dict:
         "항목": checks,
         "경고": warnings,
     }
+
+
+def context_summary(df: pd.DataFrame, rsi_col: str) -> dict:
+    """현재 상태를 추세·모멘텀·진입 위치·위험 축으로 요약한다.
+
+    이 결과는 매수 추천이 아니라 현재 지표 정렬 상태를 설명하기 위한 보조 요약이다.
+    """
+    last = df.iloc[-1]
+    close = last.get("Close")
+    rsi = last.get(rsi_col)
+    pb = last.get("BB_PERCENT_B")
+    hist = last.get("MACD_HIST")
+    macd = last.get("MACD")
+    trend_checks = [
+        close >= last.get("SMA20") if pd.notna(close) and pd.notna(last.get("SMA20")) else None,
+        close >= last.get("SMA50") if pd.notna(close) and pd.notna(last.get("SMA50")) else None,
+        close >= last.get("SMA200") if pd.notna(close) and pd.notna(last.get("SMA200")) else None,
+        last.get("SMA20") >= last.get("SMA50") if pd.notna(last.get("SMA20")) and pd.notna(last.get("SMA50")) else None,
+    ]
+    momentum_checks = [
+        hist >= 0 if pd.notna(hist) else None,
+        macd >= 0 if pd.notna(macd) else None,
+        rsi >= 50 if pd.notna(rsi) else None,
+    ]
+
+    def axis(checks: list[bool | None], positive: str, negative: str) -> dict:
+        valid = [x for x in checks if x is not None]
+        pos = sum(valid)
+        neg = len(valid) - pos
+        if not valid or pos == neg:
+            label = "혼조"
+        elif pos > neg:
+            label = positive
+        else:
+            label = negative
+        return {"label": label, "positive": pos, "negative": neg, "valid": len(valid)}
+
+    trend = axis(trend_checks, "상승", "하락")
+    momentum = axis(momentum_checks, "개선", "악화")
+
+    risks: list[str] = []
+    if pd.notna(rsi) and rsi >= 70:
+        risks.append(f"RSI {rsi:.1f} — 단기 과열 가능성")
+    if pd.notna(pb) and pb >= 1:
+        risks.append("볼린저 상단 돌파 — 추격 주의")
+    if pd.notna(pb) and pb <= 0:
+        risks.append("볼린저 하단 이탈 — 변동성 확대 확인")
+    if trend["label"] == "상승" and momentum["label"] == "악화":
+        risks.append("추세와 모멘텀이 엇갈림")
+
+    if pd.isna(pb):
+        entry = "판단 불가"
+    elif pb >= 0.85 or (pd.notna(rsi) and rsi >= 70):
+        entry = "추격 주의"
+    elif pb <= 0.2 and pd.notna(rsi) and rsi <= 35:
+        entry = "눌림 구간"
+    else:
+        entry = "중립"
+
+    valid_total = trend["valid"] + momentum["valid"] + (0 if pd.isna(pb) else 1)
+    agreement = max(trend["positive"], trend["negative"]) / trend["valid"] if trend["valid"] else 0
+    if valid_total < 4:
+        confidence = "낮음"
+    elif agreement >= 0.75 and trend["label"] != "혼조":
+        confidence = "보통"
+    else:
+        confidence = "낮음"
+
+    if trend["label"] == "상승" and momentum["label"] in {"상승", "개선"}:
+        status = "상승 흐름"
+    elif trend["label"] == "하락" and momentum["label"] == "악화":
+        status = "보수적 확인"
+    else:
+        status = "관찰"
+    if entry == "추격 주의":
+        status = "상승하지만 추격 주의"
+
+    return {
+        "상태": status,
+        "신뢰도": confidence,
+        "추세": trend["label"],
+        "모멘텀": momentum["label"],
+        "진입위치": entry,
+        "위험": risks,
+        "유효조건": valid_total,
+    }

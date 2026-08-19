@@ -21,6 +21,33 @@ from theme import palette
 
 st.set_page_config(page_title="차트 지표 분석", page_icon="📈", layout="wide")
 
+st.markdown(
+    """
+    <style>
+    .hero { padding: 0.3rem 0 1rem 0; }
+    .hero h1 { margin-bottom: 0.15rem; letter-spacing: -0.04em; }
+    .hero p { color: #777; margin-top: 0; }
+    .status-card { border: 1px solid rgba(128,128,128,.25); border-radius: 14px; padding: 1.1rem 1.25rem; background: rgba(128,128,128,.06); min-height: 115px; }
+    .status-card .label { color: #777; font-size: .82rem; margin-bottom: .35rem; }
+    .status-card .value { font-size: 1.35rem; font-weight: 700; letter-spacing: -.02em; }
+    .status-card .detail { color: #777; font-size: .8rem; margin-top: .35rem; }
+    .check-ok { color: #16865c; font-weight: 600; }
+    .check-warn { color: #b66a00; font-weight: 600; }
+    .check-neutral { color: #777; font-weight: 600; }
+    div[data-testid="stMetric"] { padding: .35rem .2rem; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+def status_card(label: str, value: str, detail: str = "") -> None:
+    st.markdown(
+        f'<div class="status-card"><div class="label">{label}</div>'
+        f'<div class="value">{value}</div><div class="detail">{detail}</div></div>',
+        unsafe_allow_html=True,
+    )
+
 # 인터벌별로 yfinance가 허용하는 조회 기간
 PERIODS: dict[str, list[str]] = {
     "1d": ["1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "max"],
@@ -228,18 +255,19 @@ currency = meta.get("currency") or "USD"
 # 우량주 목록에 있으면 한글 이름을 먼저 보여준다
 korean = tk_mod.korean_name(ticker)
 display_name = korean or meta.get("name") or ""
+st.markdown('<div class="hero">', unsafe_allow_html=True)
 st.title(f"{ticker} · {display_name}" if display_name else ticker)
-
 caption = [INTERVAL_LABEL[interval], f"{len(df):,}개 봉"]
 if prepost:
     caption.append("시간외 포함")
 if meta.get("exchange"):
     caption.insert(0, meta["exchange"])
-# 한글명을 제목에 썼으면 원래 영문명은 캡션에 남긴다
 if korean and meta.get("name"):
     caption.insert(0, meta["name"])
-caption.append(f"최종 {df.index[-1]:%Y-%m-%d %H:%M}" if interval.endswith(("m", "h")) else f"최종 {df.index[-1]:%Y-%m-%d}")
+last_label = f"최종 {df.index[-1]:%Y-%m-%d %H:%M}" if interval.endswith(("m", "h")) else f"최종 {df.index[-1]:%Y-%m-%d}"
+caption.append(last_label)
 st.caption(" · ".join(caption))
+st.markdown('</div>', unsafe_allow_html=True)
 
 change = last["Close"] - prev["Close"]
 pct = change / prev["Close"] * 100 if prev["Close"] else float("nan")
@@ -289,43 +317,49 @@ def metric_row() -> None:
 
 metric_row()
 
-# ─────────────────────── 종합 판독 ───────────────────────
+# ─────────────────────── 현재 상태 점검 ───────────────────────
 verdict = score_mod.evaluate(df, rsi_col)
+context = score_mod.context_summary(df, rsi_col)
 BADGE = {"긍정": "🟢", "부정": "🔴", "중립": "⚪", "판단 불가": "⚪"}
 
-st.subheader("종합 판독")
-v1, v2 = st.columns([1, 2])
-with v1:
-    st.markdown(f"## {BADGE[verdict['판독']]} {verdict['판독']}")
-    st.caption(verdict["강도"])
-with v2:
-    st.markdown(
-        f"**{verdict['조건수']}개 조건 중 "
-        f"긍정 {verdict['긍정']} · 부정 {verdict['부정']}"
-        + (f" · 판단 불가 {verdict['판단불가']}" if verdict["판단불가"] else "")
-        + "**"
-    )
-    if verdict["긍정"] + verdict["부정"]:
-        st.progress(
-            verdict["긍정"] / (verdict["긍정"] + verdict["부정"]),
-            text=f"긍정 비율 {verdict['긍정'] / (verdict['긍정'] + verdict['부정']) * 100:.0f}%",
-        )
+st.subheader("현재 상태 점검")
+st.caption("아래 결과는 매수 추천이 아니라, 현재 지표가 어느 방향으로 정렬되어 있는지 보여주는 보조 요약입니다.")
 
-for w in verdict["경고"]:
-    st.warning(w)
+c1, c2, c3, c4 = st.columns(4)
+with c1:
+    status_card("전체 흐름", context["상태"], f"신뢰도 {context['신뢰도']}")
+with c2:
+    status_card("추세", context["추세"], "SMA20·50·200과 배열")
+with c3:
+    status_card("모멘텀", context["모멘텀"], "RSI·MACD 조합")
+with c4:
+    status_card("진입 위치", context["진입위치"], "볼린저 %B·RSI 기준")
 
-with st.expander("어떤 조건이 어느 쪽에 표를 던졌는지 보기"):
-    st.dataframe(
-        pd.DataFrame(verdict["항목"]),
-        width="stretch",
-        hide_index=True,
-    )
+st.markdown("#### 매수 전 체크리스트")
+checks = []
+for row in verdict["항목"]:
+    marker = "통과" if row["판정"] == "긍정" else "주의" if row["판정"] == "부정" else "미확인"
+    css = "check-ok" if marker == "통과" else "check-warn" if marker == "주의" else "check-neutral"
+    checks.append(f'<div class="{css}">[{marker}] {row["조건"]} <span style="color:#777;font-weight:400">— {row["근거"]}</span></div>')
+if checks:
+    st.markdown("\n".join(checks), unsafe_allow_html=True)
 
-st.caption(
-    "이 판독은 위 조건들을 기계적으로 집계한 값입니다. 지표는 이미 일어난 가격 움직임을 요약할 뿐 "
-    "앞으로의 주가를 예측하지 않으며, 이 결과는 매수·매도 권유가 아닙니다. "
-    "'긍정'은 최근 많이 올랐다는 뜻이지 더 오른다는 뜻이 아닙니다."
-)
+for warning in context["위험"]:
+    st.warning(warning)
+for warning in verdict["경고"]:
+    if warning not in context["위험"]:
+        st.warning(warning)
+
+if context["상태"] == "상승하지만 추격 주의":
+    st.info("추세는 양호하지만 가격 위치가 부담스러울 수 있습니다. 분할 진입 여부와 손실 감내 수준을 먼저 확인하세요.")
+elif context["상태"] == "보수적 확인":
+    st.info("하락 추세와 모멘텀 악화가 겹쳐 있습니다. 추가 데이터와 기업 요인을 확인하기 전에는 보수적으로 접근하세요.")
+else:
+    st.info("지표만으로 결론을 내리기보다 투자 기간, 기업 실적, 밸류에이션, 포트폴리오 비중을 함께 확인하세요.")
+
+with st.expander("기존 8개 조건의 상세 판정 보기"):
+    st.dataframe(pd.DataFrame(verdict["항목"]), width="stretch", hide_index=True)
+
 st.divider()
 
 # ─────────────────────── 지표 해설 ───────────────────────
