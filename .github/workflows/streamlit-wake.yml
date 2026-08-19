@@ -1,0 +1,24 @@
+name: Keep Streamlit app warm
+
+on:
+  schedule:
+    # GitHub Actions cron is UTC. Six-hourly visits reduce idle periods,
+    # but do not guarantee that Streamlit Community Cloud will never sleep.
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+jobs:
+  visit-app:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Visit public Streamlit app
+        env:
+          APP_URL: https://stock-chart-analyzer.streamlit.app/
+        run: |
+          curl --fail --location --silent --show-error \
+            --max-time 45 \
+            --retry 2 \
+            --retry-delay 5 \
+            "$APP_URL" \
+            --output /dev/null
+          echo "Visited $APP_URL"
